@@ -17,7 +17,7 @@ on:
       terraform-version:
         description: "Terraform version pin"
         type: string
-        default: "1.9.5"
+        default: "1.11.4"
       services:
         description: "JSON array of service folder names to process (e.g. '[\"vpc\",\"s3\",\"rds\"]')"
         type: string
@@ -143,7 +143,7 @@ jobs:
       - name: tfsec (trivy)
         # NOTE: tfsec-action blocked by Aquasecurity org IP allowlist on GitHub runners.
         if: ${{ inputs.run-tfsec }}
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
           scan-ref: ${{ matrix.service }}

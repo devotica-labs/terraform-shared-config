@@ -18,7 +18,7 @@ on:
       terraform-version:
         description: "Terraform version pin"
         type: string
-        default: "1.9.5"
+        default: "1.11.4"
       working-directory:
         description: "Path within the consuming repo to run from"
         type: string
@@ -87,6 +87,10 @@ on:
         description: 'Subpath under working-directory to render the conftest plan from. Default "examples/basic" because module roots have required variables and cannot be planned in isolation. Set to "." only for modules with no required vars.'
         type: string
         default: "examples/basic"
+      run-policy-tests:
+        description: "Run `conftest verify --policy policies` on the module's own policy tests (policies/**/*.rego). Opt-in: off by default, so existing callers are unchanged."
+        type: boolean
+        default: false
     secrets:
       INFRACOST_API_KEY:
         description: "Infracost API key (free tier ok). When unset, the infracost job skips silently."
@@ -157,7 +161,7 @@ jobs:
     needs: fmt
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      - uses: aquasecurity/trivy-action@master
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
           scan-ref: ${{ inputs.working-directory }}
@@ -257,6 +261,48 @@ jobs:
           conftest test "${{ steps.target.outputs.target }}/tfplan.json" \
             --policy .policies/policies/ \
             --all-namespaces
+
+  # Opt-in: the module's own Rego tests (policies/*_test.rego). Off by default
+  # (run-policy-tests: false), so callers that don't set it see no new job.
+  policy-tests:
+    name: conftest verify (module policy tests)
+    if: ${{ inputs.run-policy-tests }}
+    runs-on: ubuntu-22.04
+    needs: validate
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Install conftest (pinned version, checksum verified)
+        if: ${{ hashFiles('policies/**/*.rego') != '' }}
+        env:
+          CONFTEST_VERSION_OVERRIDE: ${{ inputs.conftest-version }}
+        run: |
+          set -euo pipefail
+          CONFTEST_VERSION="${CONFTEST_VERSION_OVERRIDE:-0.56.0}"
+          ASSET="conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz"
+          BASE="https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}"
+          curl -sSLo "${ASSET}" "${BASE}/${ASSET}"
+          if [ "${CONFTEST_VERSION}" = "0.56.0" ]; then
+            # sha256 of conftest_0.56.0_Linux_x86_64.tar.gz from the v0.56.0 checksums.txt
+            EXPECTED="620f41640d63bbde1646a108ce2816ba54c980466ceebb7e754dda2d508e8cd5"
+          else
+            # Any other version: the checksum published with that release.
+            curl -sSLo checksums.txt "${BASE}/checksums.txt"
+            EXPECTED="$(awk -v a="${ASSET}" '$2 == a {print $1}' checksums.txt)"
+          fi
+          if [ -z "${EXPECTED}" ]; then
+            echo "::error::No checksum found for ${ASSET}"
+            exit 1
+          fi
+          echo "${EXPECTED}  ${ASSET}" | sha256sum -c -
+          tar -xzf "${ASSET}" conftest
+          mv conftest /usr/local/bin/
+          conftest --version
+      - name: conftest verify --policy policies
+        if: ${{ hashFiles('policies/**/*.rego') != '' }}
+        run: conftest verify --policy policies
+      - name: No module policy tests
+        if: ${{ hashFiles('policies/**/*.rego') == '' }}
+        run: echo "::notice::No policies/**/*.rego in this repository; nothing to verify."
 
   terraform-test:
     name: terraform test (unit + contract)

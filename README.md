@@ -139,7 +139,7 @@ The full module-CI gauntlet — fmt, validate, lint, sec, policy, test, docs, ex
 
 | Input | Type | Default | Purpose |
 |---|---|---|---|
-| `terraform-version` | string | `1.9.5` | Pin for `hashicorp/setup-terraform` |
+| `terraform-version` | string | `1.11.4` | Pin for `hashicorp/setup-terraform` |
 | `working-directory` | string | `.` | Module root (use when the repo nests modules) |
 | `conftest-plan-from` | string | `examples/basic` | Subpath under `working-directory` to render the conftest plan from. Module roots have required variables and cannot be planned in isolation, so we plan an example caller. Set to `"."` only for modules with no required vars |
 | `run-terraform-test` | bool | `true` | Runs `terraform test -filter=…` for every file listed in `terraform-test-files` (default unit + contract) |
@@ -148,6 +148,7 @@ The full module-CI gauntlet — fmt, validate, lint, sec, policy, test, docs, ex
 | `run-tfsec` | bool | `true` | `aquasecurity/tfsec-action` — fails on HIGH/CRITICAL findings |
 | `run-checkov` | bool | `true` | Checkov terraform framework |
 | `run-conftest` | bool | `true` | Pulls `terraform-policies@<conftest-policy-ref>` and runs conftest against `terraform plan -json` |
+| `run-policy-tests` | bool | `false` | Opt-in: runs `conftest verify --policy policies` on the module's own policy tests when `policies/**/*.rego` exists. Installs `conftest-version` with a sha256 check |
 | `run-terraform-docs-check` | bool | `true` | terraform-docs README sync (mode controlled by `terraform-docs-auto-update`) |
 | `terraform-docs-auto-update` | bool | `false` | `true` → bot inject + git-push README; `false` → CI fails on diff |
 | `run-infracost` | bool | `true` | PR cost-diff comment (Tier-2 informational; skips silently when `INFRACOST_API_KEY` unset) |
@@ -215,7 +216,7 @@ jobs:
   ci:
     uses: devotica-labs/terraform-shared-config/.github/workflows/terraform-module-ci.yml@v1
     with:
-      terraform-version: "1.9.5"
+      terraform-version: "1.11.4"
       working-directory: "."
       terraform-docs-auto-update: true
     secrets: inherit
@@ -239,7 +240,7 @@ Per-service plan / apply pipeline for service-first project layouts (`vpc/`, `s3
 | `environment` | string | ✓ | — | `sandbox` / `dev` / `stg` / `prod` — selects `tfvars/<env>.tfvars` and `backend/config.<env>.hcl` |
 | `aws-role-arn` | string | ✓ | — | OIDC IAM role to assume in the target account |
 | `aws-region` | string | — | `ap-south-1` | |
-| `terraform-version` | string | — | `1.9.5` | |
+| `terraform-version` | string | — | `1.11.4` | |
 | `run-plan` | bool | — | `true` | Run plan + conftest + infracost. Set false on apply jobs |
 | `run-apply` | bool | — | `false` | Run `terraform apply -auto-approve`. Set true on apply jobs gated by GitHub Environment |
 | `run-tflint` / `run-tfsec` / `run-checkov` / `run-conftest` / `run-infracost` | bool | — | `true` | Per-job toggles |
@@ -404,7 +405,7 @@ Daily drift detection — runs `terraform plan -detailed-exitcode` per service p
 | `environment` | string | ✓ | — | Target env — must match an existing `tfvars/<env>.tfvars` |
 | `aws-role-arn` | string | ✓ | — | OIDC IAM role |
 | `aws-region` | string | — | `ap-south-1` | |
-| `terraform-version` | string | — | `1.9.5` | Must match the apply path |
+| `terraform-version` | string | — | `1.11.4` | Must match the apply path |
 | `open-issue-on-drift` | bool | — | `true` | Open a GitHub issue on exit code 2 |
 | `fail-on-drift` | bool | — | `true` | Fail the run on drift (visible on dashboard) |
 

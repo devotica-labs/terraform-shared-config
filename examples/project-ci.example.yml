@@ -37,7 +37,7 @@
 #       aws-role-arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
 #       run-plan: true
 #       run-apply: false
-#       terraform-version: "1.9.5"
+#       terraform-version: "1.11.4"
 #     secrets: inherit
 
 
@@ -64,7 +64,7 @@
 #       aws-role-arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
 #       run-plan: false
 #       run-apply: true
-#       terraform-version: "1.9.5"
+#       terraform-version: "1.11.4"
 #     secrets: inherit
 #
 #   apply_prod:
@@ -79,5 +79,5 @@
 #       aws-role-arn: ${{ vars.AWS_OIDC_ROLE_ARN_PROD }}
 #       run-plan: false
 #       run-apply: true
-#       terraform-version: "1.9.5"
+#       terraform-version: "1.11.4"
 #     secrets: inherit
