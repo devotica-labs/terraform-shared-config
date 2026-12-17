@@ -6,6 +6,13 @@ This file is managed by [release-please](https://github.com/googleapis/release-p
 
 The repo follows semantic versioning. Consumers pin to `@v1` (recommended) or to an exact `@v1.x.y`. The floating `v1` tag is repointed to the latest `v1.x.y` on every release.
 
+## [1.1.0](https://github.com/devotica-labs/terraform-shared-config/compare/v1.0.7...v1.1.0) (2026-12-17)
+
+
+### Features
+
+* **ci:** harden shared workflows (pin actions, drop pull_request_target, opt-in policy tests) ([#72](https://github.com/devotica-labs/terraform-shared-config/issues/72)) ([40470bf](https://github.com/devotica-labs/terraform-shared-config/commit/40470bf0de011e13a069f865aa531228802e8b48))
+
 ## [1.0.7](https://github.com/devotica-labs/terraform-shared-config/compare/v1.0.6...v1.0.7) (2026-05-12)
 
 
