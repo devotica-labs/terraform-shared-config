@@ -148,6 +148,7 @@ The full module-CI gauntlet — fmt, validate, lint, sec, policy, test, docs, ex
 | `run-tfsec` | bool | `true` | `aquasecurity/tfsec-action` — fails on HIGH/CRITICAL findings |
 | `run-checkov` | bool | `true` | Checkov terraform framework |
 | `run-conftest` | bool | `true` | Pulls `terraform-policies@<conftest-policy-ref>` and runs conftest against `terraform plan -json` |
+| `run-policy-tests` | bool | `false` | Opt-in: runs `conftest verify --policy policies` on the module's own policy tests when `policies/**/*.rego` exists. Installs `conftest-version` with a sha256 check |
 | `run-terraform-docs-check` | bool | `true` | terraform-docs README sync (mode controlled by `terraform-docs-auto-update`) |
 | `terraform-docs-auto-update` | bool | `false` | `true` → bot inject + git-push README; `false` → CI fails on diff |
 | `run-infracost` | bool | `true` | PR cost-diff comment (Tier-2 informational; skips silently when `INFRACOST_API_KEY` unset) |
