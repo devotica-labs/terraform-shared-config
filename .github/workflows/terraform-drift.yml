@@ -34,7 +34,7 @@ on:
       terraform-version:
         description: "Terraform version pin (must match the apply path)"
         type: string
-        default: "1.9.5"
+        default: "1.11.4"
       open-issue-on-drift:
         description: "Open a GitHub issue when drift is detected (exit code 2)"
         type: boolean

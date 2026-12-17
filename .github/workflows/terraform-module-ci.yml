@@ -18,7 +18,7 @@ on:
       terraform-version:
         description: "Terraform version pin"
         type: string
-        default: "1.9.5"
+        default: "1.11.4"
       working-directory:
         description: "Path within the consuming repo to run from"
         type: string
