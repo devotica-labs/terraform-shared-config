@@ -309,19 +309,19 @@ jobs:
           PLAN_DIR: _tfplans
         run: |
           set -euo pipefail
-          mapfile -t services < <(jq -r '.[]' <<<"$SERVICES")
+          mapfile -t svc_list < <(jq -r '.[]' <<<"$SERVICES")
           # Keep the job summary under GitHub's 1 MiB per-step limit.
-          limit=$(( 900000 / ${#services[@]} ))
+          limit=$(( 900000 / ${#svc_list[@]} ))
           if [ "$limit" -gt 60000 ]; then limit=60000; fi
           hashes='{}'
-          for service in "${services[@]}"; do
-            if ! [[ "$service" =~ ^[A-Za-z0-9._-]+$ ]] || [ ! -d "$service" ]; then
-              echo "::error::Service '${service}' is not a folder in this repo."
+          for svc in "${svc_list[@]}"; do
+            if ! [[ "$svc" =~ ^[A-Za-z0-9._-]+$ ]] || [ ! -d "$svc" ]; then
+              echo "::error::Service '${svc}' is not a folder in this repo."
               exit 1
             fi
-            echo "::group::${service}: init and plan"
+            echo "::group::${svc}: init and plan"
             (
-              cd "$service"
+              cd "$svc"
               terraform init -input=false -reconfigure -backend-config="backend/config.${ENVIRONMENT}.hcl"
               terraform plan -input=false -lock-timeout=5m -var-file="tfvars/${ENVIRONMENT}.tfvars" -out=tfplan
               terraform show -json tfplan > tfplan.json
@@ -330,23 +330,23 @@ jobs:
             )
             echo "::endgroup::"
             if [ "$RUN_CONFTEST" = "true" ]; then
-              conftest test "${service}/tfplan.json" --policy .policies/policies/ --all-namespaces
+              conftest test "${svc}/tfplan.json" --policy .policies/policies/ --all-namespaces
             fi
-            sha=$(sha256sum "${service}/tfplan" | cut -d' ' -f1)
-            echo "${service}: tfplan sha256 ${sha}"
-            mkdir -p "${PLAN_DIR}/${service}"
-            cp "${service}/tfplan" "${PLAN_DIR}/${service}/tfplan"
-            hashes=$(jq -c --arg s "$service" --arg h "$sha" '. + {($s): $h}' <<<"$hashes")
+            sha=$(sha256sum "${svc}/tfplan" | cut -d' ' -f1)
+            echo "${svc}: tfplan sha256 ${sha}"
+            mkdir -p "${PLAN_DIR}/${svc}"
+            cp "${svc}/tfplan" "${PLAN_DIR}/${svc}/tfplan"
+            hashes=$(jq -c --arg s "$svc" --arg h "$sha" '. + {($s): $h}' <<<"$hashes")
             {
-              echo "### ${service} (${ENVIRONMENT})"
+              echo "### ${svc} (${ENVIRONMENT})"
               echo
               echo "tfplan sha256: \`${sha}\`"
               echo
               echo "<details><summary>terraform show</summary>"
               echo
               echo '```text'
-              head -c "$limit" "${service}/tfplan.txt"
-              if [ "$(wc -c < "${service}/tfplan.txt")" -gt "$limit" ]; then
+              head -c "$limit" "${svc}/tfplan.txt"
+              if [ "$(wc -c < "${svc}/tfplan.txt")" -gt "$limit" ]; then
                 echo
                 echo "... truncated; the full plan is in the log of this job."
               fi
