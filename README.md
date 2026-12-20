@@ -286,7 +286,9 @@ flowchart LR
     class CKV,COST inform;
 ```
 
-Concurrency: the plan job uses one group per repo, environment and ref (a newer pull request push cancels the older plan; plans on main are not cancelled). Each apply job uses one group per repo, environment and service with `cancel-in-progress: false`, so two applies of the same service never run at once. Note that GitHub keeps only one waiting run per group: if a third run arrives while one applies and one waits, the older waiting one is cancelled.
+Concurrency: the plan job uses one group per repo, environment and ref (a newer pull request push cancels the older plan; plans on main are not cancelled). Each apply job uses one group per repo, environment and service with `cancel-in-progress: false`, so two applies of the same service never run at once. GitHub keeps only one waiting run per group: a newer apply run for the same environment and service replaces one that is still waiting for approval, and the older run is cancelled without applying. Its plan would be out of date anyway; the newer run carries its own plan.
+
+Calling this workflow twice with the same `environment` in one workflow run is not supported: both calls would upload a plan artifact with the same name. Use one call per environment and list all its services in `services`.
 
 #### Required GitHub environment setup
 
@@ -299,8 +301,13 @@ Do this in the project repo **before** setting `run-apply: true`. If the environ
 
 IAM roles (created per account, for example by `terraform-bootstrap-template`):
 
-- **Plan role:** read-only permissions (plus read access to the state bucket, lock table and KMS key that `terraform plan` needs). Trust `sub` values: `repo:<org>/<repo>:pull_request` and `repo:<org>/<repo>:ref:refs/heads/main` (the plan on main runs outside the environment).
-- **Apply role:** the permissions needed to change the infrastructure. Trust `sub` value: only `repo:<org>/<repo>:environment:prod`. Because a job only gets that subject when it runs in the `prod` environment, the apply role cannot be used from a pull request or from any job that skipped the review.
+- **Plan role:** read-only for AWS resources. It must not be able to change any infrastructure. It does need to read the state (state bucket and KMS key) and to write the Terraform state lock, because `terraform plan` takes the lock: the DynamoDB lock table, or the lock file in the S3 state bucket when `use_lockfile` is used. Grant write access to the lock only, nothing else.
+  Trust `sub` values: both `repo:<org>/<repo>:pull_request` and `repo:<org>/<repo>:ref:refs/heads/main`. The second is needed because the plan after merge runs on main, outside the environment.
+- **Apply role:** the permissions needed to change the infrastructure. Trust `sub` value: only `repo:<org>/<repo>:environment:<environment>` (for example `environment:prod`). A job only gets that subject when it runs in that GitHub environment, so the apply role cannot be used from a pull request or from any job that skipped the review.
+
+Both trust policies must compare `token.actions.githubusercontent.com:sub` with `StringEquals` and list complete subjects, with no wildcards (`*` or `?`), and must also require `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com`.
+
+> **Security: use private repos for apply.** Repos that use this workflow to apply must be private. The saved `tfplan` artifact can contain secret values (for example passwords or keys that are inputs or outputs of resources). In a public repo, any signed-in GitHub user can download a workflow artifact while it exists, which is 1 day here.
 
 #### Consumer wrapper
 
