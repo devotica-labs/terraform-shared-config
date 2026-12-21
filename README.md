@@ -85,7 +85,7 @@ flowchart LR
 
 Five steps to wire up a fresh `devotica-labs/terraform-aws-<name>` module repo (or `<client>-infra` project repo):
 
-1. **CI workflow.** Copy [`examples/module-ci.example.yml`](./examples/module-ci.example.yml) into the new repo as `.github/workflows/ci.yml` (or [`examples/project-ci.example.yml`](./examples/project-ci.example.yml) → split into `terraform-plan.yml` + `terraform-apply.yml` for project repos — see file header for the split logic).
+1. **CI workflow.** Copy [`examples/module-ci.example.yml`](./examples/module-ci.example.yml) into the new repo as `.github/workflows/ci.yml` (or [`examples/project-ci.example.yml`](./examples/project-ci.example.yml) as `.github/workflows/terraform.yml` for project repos — one caller for plan and apply; create the GitHub environment first, see [Required GitHub environment setup](#required-github-environment-setup)).
 2. **Release workflow** (module repos only). Add a 10-line wrapper at `.github/workflows/release.yml` that calls `terraform-module-release.yml@v1` — see [§terraform-module-release.yml](#terraform-module-releaseyml).
 3. **Drift workflow** (project repos only). Add a wrapper at `.github/workflows/drift.yml` that calls `terraform-drift.yml@v1` on a daily `schedule: cron` — see [§terraform-drift.yml](#terraform-driftyml).
 4. **Tool configs.** Copy the four canonical configs (`tflint/.tflint.hcl`, `pre-commit/.pre-commit-config.yaml`, `terraform-docs/.terraform-docs.yml`, `checkov/.checkov.yaml`) plus `.editorconfig` into the repo root.
@@ -232,96 +232,122 @@ jobs:
 
 Per-service plan / apply pipeline for service-first project layouts (`vpc/`, `s3/`, `rds/`, …) per Foundation Plan §4.
 
+Plan and apply are separate jobs with separate IAM roles:
+
+- **Plan** uses a read-only role. It runs `terraform plan -input=false -out=tfplan` for every service, writes the plan to the job summary, records the sha256 of each `tfplan` as a job output, and uploads the saved plans as an artifact kept for 1 day.
+- **Apply** uses a write role and runs only on push to the default branch or `workflow_dispatch`, never on a pull request. It runs in the GitHub environment named by `environment`, so it waits until a required reviewer approves. It then downloads the saved plan, checks that its sha256 matches the plan job output, and runs `terraform apply -input=false tfplan`. There is no `-auto-approve`: the approval is the environment review of a plan that is already fixed.
+
+A plan made on a pull request is never applied. After merge, the push to main plans again from the merged commit, and that saved plan (shown in the summary of the same run) is the one reviewers approve and apply applies. If the state changes between plan and apply, Terraform refuses the stale plan file and the run fails without changing anything.
+
 #### Inputs
 
 | Input | Type | Required | Default | Purpose |
 |---|---|---|---|---|
-| `services` | string (JSON array) | ✓ | — | e.g. `'["vpc","s3","rds"]'` — drives the per-service matrix |
-| `environment` | string | ✓ | — | `sandbox` / `dev` / `stg` / `prod` — selects `tfvars/<env>.tfvars` and `backend/config.<env>.hcl` |
-| `aws-role-arn` | string | ✓ | — | OIDC IAM role to assume in the target account |
+| `services` | string (JSON array) | ✓ | — | e.g. `'["vpc","s3","rds"]'` — service folders to plan and apply |
+| `environment` | string | — | `prod` | Selects `tfvars/<env>.tfvars` and `backend/config.<env>.hcl`, and is the GitHub environment the apply job runs in |
+| `plan-role-arn` | string | — | `""` | Read-only OIDC role for the plan job. Falls back to `aws-role-arn` |
+| `apply-role-arn` | string | — | `""` | OIDC role for the apply job, trusted only from the GitHub environment. Falls back to `aws-role-arn` |
+| `aws-role-arn` | string | — | `""` | **Deprecated.** One role for both jobs, used only when the role above is empty. A warning is written to the job summary when it is used |
 | `aws-region` | string | — | `ap-south-1` | |
 | `terraform-version` | string | — | `1.11.4` | |
-| `run-plan` | bool | — | `true` | Run plan + conftest + infracost. Set false on apply jobs |
-| `run-apply` | bool | — | `false` | Run `terraform apply -auto-approve`. Set true on apply jobs gated by GitHub Environment |
+| `run-plan` | bool | — | `true` | Run plan + conftest. The plan job also runs whenever `run-apply` is true |
+| `run-apply` | bool | — | `false` | Apply the saved plan in the environment-gated apply job. Has effect only on push to the default branch or `workflow_dispatch` |
 | `run-tflint` / `run-tfsec` / `run-checkov` / `run-conftest` / `run-infracost` | bool | — | `true` | Per-job toggles |
 | `conftest-policy-ref` | string | — | `v1` | Git ref of `terraform-policies` |
+| `conftest-version` | string | — | `0.56.0` | |
 | `gitleaks-version` | string | — | `8.18.4` | |
 
 #### Secrets
 
 | Secret | Required | Purpose |
 |---|---|---|
-| `INFRACOST_API_KEY` | optional | PR cost-diff comments — skips silently when unset |
+| `INFRACOST_API_KEY` | optional | Cost breakdown in the job summary on pull requests — skips silently when unset |
+
+#### Permissions
+
+The workflow sets `contents: read` at the top. Only the `plan` and `apply` jobs add `id-token: write`, to assume their AWS role. No job has any other write permission, so Infracost writes to the job summary instead of commenting on the pull request. The caller must grant at least `contents: read` and `id-token: write`.
 
 #### Pipeline shape
 
 ```mermaid
 flowchart LR
-    PR["PR / push"] --> FMT["fmt"]
-    FMT --> GL["gitleaks (binary)"]
-    GL --> MX{per-service matrix}
+    EV["PR / push / dispatch"] --> FMT["fmt"]
+    EV --> GL["gitleaks (binary)"]
+    FMT --> MX{per-service matrix<br/>no AWS access}
+    GL --> MX
     MX --> TFL["tflint"]
     MX --> TFS["tfsec<br/>HIGH/CRIT"]
     MX --> CKV["checkov<br/>(informational)"]
-    MX --> OIDC["AWS OIDC"]
-    OIDC --> INIT["terraform init"]
-    INIT --> PLAN["plan + conftest"]
-    PLAN --> COST["infracost<br/>(informational)"]
-    PLAN -- run-apply=true --> APPLY["terraform apply"]
+    MX --> COST["infracost<br/>(informational)"]
+    MX --> PLAN["plan job<br/>plan role<br/>plan -out=tfplan + conftest<br/>sha256 + artifact"]
+    PLAN -- "push to main / dispatch<br/>and run-apply=true" --> ENV["GitHub environment<br/>required reviewer"]
+    ENV --> APPLY["apply job (per service)<br/>apply role<br/>check sha256<br/>terraform apply tfplan"]
     classDef inform fill:#fef3c7,stroke:#854d0e,color:#854d0e;
     class CKV,COST inform;
 ```
 
-#### Consumer wrappers
+Concurrency: the plan job uses one group per repo, environment and ref (a newer pull request push cancels the older plan; plans on main are not cancelled). Each apply job uses one group per repo, environment and service with `cancel-in-progress: false`, so two applies of the same service never run at once. GitHub keeps only one waiting run per group: a newer apply run for the same environment and service replaces one that is still waiting for approval, and the older run is cancelled without applying. Its plan would be out of date anyway; the newer run carries its own plan.
 
-PR-time plan workflow:
+Calling this workflow twice with the same `environment` in one workflow run is not supported: both calls would upload a plan artifact with the same name. Use one call per environment and list all its services in `services`.
+
+#### Required GitHub environment setup
+
+Do this in the project repo **before** setting `run-apply: true`. If the environment does not exist, GitHub creates it on the first run **without** any protection.
+
+1. Settings → Environments → New environment, named exactly like the `environment` input (for example `prod`).
+2. **Required reviewers:** add at least one person or team. The apply job waits until one of them approves.
+3. **Prevent self-review:** on, so the person who pushed the change cannot approve their own deployment.
+4. **Deployment branches and tags:** "Selected branches and tags", with only `main`.
+
+IAM roles (created per account, for example by `terraform-bootstrap-template`):
+
+- **Plan role:** read-only for AWS resources. It must not be able to change any infrastructure. It does need to read the state (state bucket and KMS key) and to write the Terraform state lock, because `terraform plan` takes the lock: the DynamoDB lock table, or the lock file in the S3 state bucket when `use_lockfile` is used. Grant write access to the lock only, nothing else.
+  Trust `sub` values: both `repo:<org>/<repo>:pull_request` and `repo:<org>/<repo>:ref:refs/heads/main`. The second is needed because the plan after merge runs on main, outside the environment.
+- **Apply role:** the permissions needed to change the infrastructure. Trust `sub` value: only `repo:<org>/<repo>:environment:<environment>` (for example `environment:prod`). A job only gets that subject when it runs in that GitHub environment, so the apply role cannot be used from a pull request or from any job that skipped the review.
+
+Both trust policies must compare `token.actions.githubusercontent.com:sub` with `StringEquals` and list complete subjects, with no wildcards (`*` or `?`), and must also require `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com`.
+
+> **Security: use private repos for apply.** Repos that use this workflow to apply must be private. The saved `tfplan` artifact can contain secret values (for example passwords or keys that are inputs or outputs of resources). In a public repo, any signed-in GitHub user can download a workflow artifact while it exists, which is 1 day here.
+
+#### Consumer wrapper
+
+One workflow covers both pull requests and merges:
 
 ```yaml
-# sample-infra/.github/workflows/terraform-plan.yml
+# sample-infra/.github/workflows/terraform.yml
 on:
   pull_request:
     branches: [main]
-
-permissions:
-  id-token: write
-  contents: read
-  pull-requests: write
-
-jobs:
-  plan:
-    uses: devotica-labs/terraform-shared-config/.github/workflows/terraform-project-ci.yml@v1
-    with:
-      services: '["vpc"]'
-      environment: "sandbox"
-      aws-role-arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
-      run-plan: true
-      run-apply: false
-    secrets: inherit
-```
-
-Merge-time apply workflow:
-
-```yaml
-# sample-infra/.github/workflows/terraform-apply.yml
-on:
   push:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
 
 jobs:
-  apply_sandbox:
-    uses: devotica-labs/terraform-shared-config/.github/workflows/terraform-project-ci.yml@v1
+  terraform_prod:
+    uses: devotica-labs/terraform-shared-config/.github/workflows/terraform-project-ci.yml@v2
     with:
       services: '["vpc"]'
-      environment: "sandbox"
-      aws-role-arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
-      run-plan: false
-      run-apply: true
+      environment: "prod"
+      plan-role-arn: "arn:aws:iam::111122223333:role/GitHubActionsTerraformPlan"
+      apply-role-arn: "arn:aws:iam::111122223333:role/GitHubActionsTerraformApply"
+      run-plan: true
+      run-apply: true   # ignored on pull_request
     secrets: inherit
-  # apply_prod (gated by GitHub Environment "production") — see comment in
-  # the file for the enable-procedure.
 ```
 
-> 💡 Copy-pasteable plan + apply pair (with the `apply_prod` block ready to uncomment) at [`examples/project-ci.example.yml`](./examples/project-ci.example.yml).
+> Copy-pasteable version at [`examples/project-ci.example.yml`](./examples/project-ci.example.yml). The account ID `111122223333` is a placeholder.
+
+#### Migrating from `aws-role-arn`
+
+1. Create the plan and apply roles described above, and the GitHub environment with a required reviewer.
+2. Replace `aws-role-arn:` with `plan-role-arn:` and `apply-role-arn:`.
+3. Merge the separate plan and apply caller workflows into one that runs on `pull_request`, `push` to main and `workflow_dispatch`. `run-plan: false` with `run-apply: true` now still plans first, because apply only applies a saved plan.
+
+If you keep only `aws-role-arn` for now, both jobs use it and each prints a deprecation warning. The apply job now runs in the GitHub environment, so its OIDC subject changes to `repo:<org>/<repo>:environment:<environment>`; add that subject to the old role's trust policy or the apply job cannot assume it.
 
 ---
 

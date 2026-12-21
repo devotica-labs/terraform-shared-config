@@ -1,83 +1,56 @@
 # ---------------------------------------------------------------------------
-# Project monorepo CI — paired plan + apply workflows for a project repo
-# (e.g. sample-infra, client-A-infra). Drop the two YAML blocks below into
-# .github/workflows/terraform-plan.yml and .github/workflows/terraform-apply.yml
-# respectively (split because GitHub Actions does not support two `on:`
-# triggers in one workflow file with different gating logic).
+# Project monorepo CI — one caller workflow for a project repo
+# (e.g. sample-infra, client-A-infra). Copy the block below into
+# .github/workflows/terraform.yml.
 #
 # What runs (set by the central reusable workflow):
-#   fmt -> gitleaks (OSS binary, repo-wide) -> per-service matrix
-#   { tflint -> tfsec -> checkov -> OIDC -> init -> plan -> conftest
-#     against terraform-policies@v1 -> infracost (Tier-2, informational) }.
+#   fmt -> gitleaks (OSS binary, repo-wide)
+#   -> per-service matrix { tflint -> tfsec -> checkov -> infracost } (no AWS access)
+#   -> plan  (plan role, read-only): init -> plan -out=tfplan -> conftest against
+#            terraform-policies@v1; the plan goes to the job summary and the
+#            saved tfplan to a 1-day artifact
+#   -> apply (apply role, only on push to main or manual dispatch): waits in the
+#            GitHub environment for a required reviewer, checks the tfplan
+#            sha256, then runs `terraform apply tfplan`.
 #
-# Apply path adds: terraform apply (gated by the GitHub Environment).
+# On a pull request only plan runs. After merge the push to main plans again
+# from the merged commit, and that fresh saved plan is what gets applied.
+#
+# Before enabling run-apply, create the GitHub environment (Settings ->
+# Environments -> prod): required reviewers, "Prevent self-review", and
+# deployment branches limited to main. See the README section
+# "Required GitHub environment setup".
+#
+# Role ARNs below use the dummy account 111122223333; replace them with the
+# outputs of terraform-bootstrap-template for your account.
 # ---------------------------------------------------------------------------
 
-# ===========================================================================
-# .github/workflows/terraform-plan.yml — runs on every PR
-# ===========================================================================
-# name: Terraform Plan
+# name: Terraform
 #
 # on:
 #   pull_request:
 #     branches: [main]
-#
-# permissions:
-#   id-token: write       # OIDC into the target AWS account
-#   contents: read
-#   pull-requests: write  # plan summary comment
-#
-# jobs:
-#   plan:
-#     uses: devotica-labs/terraform-shared-config/.github/workflows/terraform-project-ci.yml@v1
-#     with:
-#       services: '["vpc","s3","rds"]'   # JSON array of service folder names
-#       environment: "sandbox"
-#       aws-region: "ap-south-1"
-#       aws-role-arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
-#       run-plan: true
-#       run-apply: false
-#       terraform-version: "1.11.4"
-#     secrets: inherit
-
-
-# ===========================================================================
-# .github/workflows/terraform-apply.yml — runs on push to main
-# ===========================================================================
-# name: Terraform Apply
-#
-# on:
 #   push:
 #     branches: [main]
+#   workflow_dispatch:
 #
 # permissions:
-#   id-token: write
 #   contents: read
+#   id-token: write   # granted to the plan and apply jobs only, inside the reusable workflow
 #
 # jobs:
-#   apply_sandbox:
-#     uses: devotica-labs/terraform-shared-config/.github/workflows/terraform-project-ci.yml@v1
+#   terraform_prod:
+#     uses: devotica-labs/terraform-shared-config/.github/workflows/terraform-project-ci.yml@v2
 #     with:
-#       services: '["vpc","s3","rds"]'
-#       environment: "sandbox"
+#       services: '["vpc","s3","rds"]'   # JSON array of service folder names
+#       environment: "prod"               # tfvars/prod.tfvars, backend/config.prod.hcl, GitHub environment "prod"
 #       aws-region: "ap-south-1"
-#       aws-role-arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
-#       run-plan: false
-#       run-apply: true
-#       terraform-version: "1.11.4"
-#     secrets: inherit
-#
-#   apply_prod:
-#     # Enable AFTER configuring Settings -> Environments -> production
-#     # with required reviewers + branch restriction to main.
-#     needs: apply_sandbox
-#     uses: devotica-labs/terraform-shared-config/.github/workflows/terraform-project-ci.yml@v1
-#     with:
-#       services: '["vpc","s3","rds"]'
-#       environment: "prod"
-#       aws-region: "ap-south-1"
-#       aws-role-arn: ${{ vars.AWS_OIDC_ROLE_ARN_PROD }}
-#       run-plan: false
-#       run-apply: true
+#       # Read-only role. Trusts repo:<org>/<repo>:pull_request and
+#       # repo:<org>/<repo>:ref:refs/heads/main.
+#       plan-role-arn: "arn:aws:iam::111122223333:role/GitHubActionsTerraformPlan"
+#       # Write role. Trusts only repo:<org>/<repo>:environment:prod.
+#       apply-role-arn: "arn:aws:iam::111122223333:role/GitHubActionsTerraformApply"
+#       run-plan: true
+#       run-apply: true                   # ignored on pull_request; apply runs only on main
 #       terraform-version: "1.11.4"
 #     secrets: inherit
