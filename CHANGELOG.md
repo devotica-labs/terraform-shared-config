@@ -6,6 +6,17 @@ This file is managed by [release-please](https://github.com/googleapis/release-p
 
 The repo follows semantic versioning. Consumers pin to `@v1` (recommended) or to an exact `@v1.x.y`. The floating `v1` tag is repointed to the latest `v1.x.y` on every release.
 
+## [2.0.0](https://github.com/devotica-labs/terraform-shared-config/compare/v1.1.0...v2.0.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ci:** terraform-project-ci now takes plan-role-arn and apply-role-arn, and the apply job runs in a GitHub environment and applies a saved plan file. aws-role-arn still works as a fallback but is deprecated.
+
+### Features
+
+* **ci:** separate plan and apply roles, apply the saved plan behind a protected environment ([#74](https://github.com/devotica-labs/terraform-shared-config/issues/74)) ([1a112a4](https://github.com/devotica-labs/terraform-shared-config/commit/1a112a4dec72ffadb86e9a680f58c6a937d4aa85))
+
 ## [1.1.0](https://github.com/devotica-labs/terraform-shared-config/compare/v1.0.7...v1.1.0) (2026-12-17)
 
 
